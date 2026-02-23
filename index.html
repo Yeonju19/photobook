@@ -1,0 +1,1837 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flux Photobook Maker Pro | A5 Landscape</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --a5-width: 210mm;
+            --a5-height: 148mm;
+            --accent: #6366f1;
+            --accent-glow: rgba(99, 102, 241, 0.3);
+        }
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #0a0a0f;
+            color: #e2e8f0;
+            overflow-x: hidden;
+        }
+        
+        .font-display {
+            font-family: 'Space Grotesk', sans-serif;
+        }
+        
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #1e1e2e;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #4b5563;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #6366f1;
+        }
+        
+        /* Book Container */
+        .book-scene {
+            perspective: 2000px;
+            transform-style: preserve-3d;
+        }
+        
+        .book {
+            position: relative;
+            width: var(--a5-width);
+            height: var(--a5-height);
+            transform-style: preserve-3d;
+            transition: transform 0.5s ease;
+        }
+        
+        .page {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            top: 0;
+            left: 0;
+            transform-origin: left center;
+            transform-style: preserve-3d;
+            transition: transform 0.8s cubic-bezier(0.645, 0.045, 0.355, 1);
+            cursor: pointer;
+            background: #1a1a2e;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+        }
+        
+        .page.flipped {
+            transform: rotateY(-180deg);
+        }
+        
+        .page-front, .page-back {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            backface-visibility: hidden;
+            background: white;
+            overflow: hidden;
+            border-radius: 4px;
+        }
+        
+        .page-back {
+            transform: rotateY(180deg);
+            background: #f8fafc;
+        }
+        
+        /* Grid Layouts */
+        .grid-container {
+            width: 100%;
+            height: 100%;
+            display: grid;
+            gap: 12px;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        
+        .grid-1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+        .grid-2 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; }
+        .grid-3 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+        .grid-3 .grid-item:first-child { grid-row: span 2; }
+        .grid-4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+        .grid-6 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); }
+        
+        .grid-item {
+            position: relative;
+            background: #f1f5f9;
+            border-radius: 8px;
+            overflow: hidden;
+            border: 2px dashed #cbd5e1;
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+        
+        .grid-item:hover {
+            border-color: var(--accent);
+            box-shadow: 0 0 20px var(--accent-glow);
+        }
+        
+        .grid-item.has-image {
+            border-style: solid;
+            border-color: transparent;
+        }
+        
+        .grid-item.editing {
+            z-index: 100;
+            box-shadow: 0 0 0 4px var(--accent), 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+        }
+        
+        /* Image Container - CRITICAL FIX FOR EXPORT */
+        .image-wrapper {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            overflow: hidden;
+            touch-action: none;
+            background: #f1f5f9; /* Fallback background */
+        }
+        
+        .image-container {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: auto;
+            height: auto;
+            transform-origin: center center;
+            will-change: transform;
+        }
+        
+        .image-container img {
+            display: block;
+            max-width: none;
+            max-height: none;
+            user-select: none;
+            pointer-events: none;
+            opacity: 1;
+            visibility: visible;
+            /* Ensure image renders */
+            image-rendering: -webkit-optimize-contrast;
+            image-rendering: crisp-edges;
+        }
+        
+        .image-wrapper.editing .image-container {
+            cursor: grab;
+        }
+        
+        .image-wrapper.editing .image-container:active {
+            cursor: grabbing;
+        }
+        
+        /* Edit Controls Overlay */
+        .edit-controls {
+            position: absolute;
+            bottom: 8px;
+            left: 50%;
+            transform: translateX(-50%) translateY(100px);
+            background: rgba(15, 23, 42, 0.95);
+            backdrop-filter: blur(10px);
+            padding: 12px;
+            border-radius: 12px;
+            display: flex;
+            gap: 8px;
+            opacity: 0;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            z-index: 50;
+            border: 1px solid rgba(255,255,255,0.1);
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);
+        }
+        
+        .grid-item.editing .edit-controls {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+        
+        .control-btn {
+            width: 36px;
+            height: 36px;
+            border-radius: 8px;
+            background: rgba(255,255,255,0.1);
+            border: 1px solid rgba(255,255,255,0.1);
+            color: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-size: 16px;
+        }
+        
+        .control-btn:hover {
+            background: var(--accent);
+            transform: translateY(-2px);
+        }
+        
+        .control-divider {
+            width: 1px;
+            height: 36px;
+            background: rgba(255,255,255,0.2);
+            margin: 0 4px;
+        }
+        
+        .zoom-slider {
+            width: 100px;
+            height: 4px;
+            -webkit-appearance: none;
+            background: rgba(255,255,255,0.2);
+            border-radius: 2px;
+            outline: none;
+        }
+        
+        .zoom-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 14px;
+            height: 14px;
+            background: white;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+        
+        /* Transform Info Display */
+        .transform-info {
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 10px;
+            font-family: monospace;
+            opacity: 0;
+            transition: opacity 0.3s;
+            pointer-events: none;
+            z-index: 10;
+        }
+        
+        .grid-item.editing .transform-info {
+            opacity: 1;
+        }
+        
+        /* Upload Placeholder */
+        .upload-placeholder {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: #94a3b8;
+            font-size: 0.875rem;
+            pointer-events: none;
+            z-index: 5;
+        }
+        
+        .grid-item.has-image .upload-placeholder {
+            display: none;
+        }
+        
+        /* Effects */
+        .effect-curl {
+            transform-origin: bottom right;
+            transition: transform 0.3s ease;
+        }
+        .effect-curl:hover {
+            transform: rotate(-2deg) scale(1.01);
+        }
+        
+        .effect-gloss::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(135deg, rgba(255,255,255,0.3) 0%, transparent 50%);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+        .effect-gloss:hover::after {
+            opacity: 1;
+        }
+        
+        .effect-shadow {
+            box-shadow: 0 20px 40px -10px rgba(0,0,0,0.3);
+            transition: box-shadow 0.3s, transform 0.3s;
+        }
+        .effect-shadow:hover {
+            box-shadow: 0 30px 60px -15px rgba(0,0,0,0.4);
+            transform: translateY(-5px);
+        }
+        
+        /* UI Elements */
+        .glass-panel {
+            background: rgba(30, 30, 46, 0.7);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        .btn-primary {
+            background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+            transition: all 0.3s ease;
+        }
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 30px -10px rgba(99, 102, 241, 0.5);
+        }
+        
+        .tool-btn {
+            transition: all 0.2s;
+            border: 1px solid transparent;
+        }
+        .tool-btn:hover {
+            background: rgba(99, 102, 241, 0.1);
+            border-color: rgba(99, 102, 241, 0.3);
+        }
+        .tool-btn.active {
+            background: rgba(99, 102, 241, 0.2);
+            border-color: #6366f1;
+            color: #6366f1;
+        }
+        
+        /* Loading overlay */
+        .loading-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(10, 10, 15, 0.9);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            backdrop-filter: blur(10px);
+        }
+        .loading-overlay.active {
+            display: flex;
+        }
+        
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 3px solid rgba(99, 102, 241, 0.3);
+            border-top-color: #6366f1;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        
+        /* Thumbnail strip */
+        .thumbnail {
+            width: 80px;
+            height: 56px;
+            background: #1e1e2e;
+            border-radius: 6px;
+            cursor: pointer;
+            border: 2px solid transparent;
+            transition: all 0.2s;
+            overflow: hidden;
+            position: relative;
+        }
+        .thumbnail:hover, .thumbnail.active {
+            border-color: #6366f1;
+            transform: scale(1.05);
+        }
+        .thumbnail-number {
+            position: absolute;
+            bottom: 2px;
+            right: 4px;
+            font-size: 10px;
+            background: rgba(0,0,0,0.7);
+            padding: 2px 6px;
+            border-radius: 4px;
+            color: white;
+        }
+        
+        /* Color Picker Styles */
+        .color-scheme-container {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+        
+        .color-option {
+            width: 100%;
+            aspect-ratio: 1;
+            border-radius: 8px;
+            cursor: pointer;
+            border: 2px solid transparent;
+            transition: all 0.2s;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .color-option:hover {
+            transform: scale(1.1);
+            z-index: 10;
+        }
+        
+        .color-option.active {
+            border-color: white;
+            box-shadow: 0 0 0 2px var(--accent);
+        }
+        
+        .color-option.active::after {
+            content: '✓';
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0,0,0,0.3);
+            color: white;
+            font-weight: bold;
+            font-size: 14px;
+        }
+        
+        .color-custom {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+        }
+        
+        .color-picker-wrapper {
+            display: none;
+            margin-top: 12px;
+            padding: 12px;
+            background: rgba(0,0,0,0.3);
+            border-radius: 8px;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        
+        .color-picker-wrapper.active {
+            display: block;
+        }
+        
+        .color-input-group {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+        
+        .color-input {
+            -webkit-appearance: none;
+            border: none;
+            width: 50px;
+            height: 40px;
+            border-radius: 8px;
+            cursor: pointer;
+            background: none;
+        }
+        
+        .color-input::-webkit-color-swatch-wrapper {
+            padding: 0;
+        }
+        
+        .color-input::-webkit-color-swatch {
+            border: 2px solid rgba(255,255,255,0.2);
+            border-radius: 8px;
+        }
+        
+        .hex-input {
+            flex: 1;
+            background: rgba(255,255,255,0.1);
+            border: 1px solid rgba(255,255,255,0.2);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-family: monospace;
+            text-transform: uppercase;
+        }
+        
+        .hex-input:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+        
+        /* Instructions overlay */
+        .instructions {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(15, 23, 42, 0.95);
+            padding: 24px;
+            border-radius: 16px;
+            text-align: center;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s;
+            z-index: 60;
+            border: 1px solid rgba(99, 102, 241, 0.3);
+        }
+        
+        .grid-item.editing .instructions {
+            opacity: 1;
+        }
+        
+        .instruction-key {
+            display: inline-block;
+            background: rgba(255,255,255,0.1);
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-family: monospace;
+            margin: 0 2px;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+        
+        /* Export preparation styles */
+        .exporting .page {
+            transition: none !important;
+        }
+        
+        .exporting .edit-controls,
+        .exporting .transform-info,
+        .exporting .instructions {
+            display: none !important;
+        }
+        
+        /* Ensure images are visible */
+        .exporting .image-container {
+            opacity: 1 !important;
+            visibility: visible !important;
+        }
+        
+        .exporting .image-container img {
+            opacity: 1 !important;
+            visibility: visible !important;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Header -->
+    <header class="glass-panel sticky top-0 z-50 px-6 py-4 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-500/30">
+                <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+                </svg>
+            </div>
+            <div>
+                <h1 class="font-display text-xl font-bold bg-gradient-to-r from-white to-gray-400 bg-clip-text text-transparent">Flux Photobook</h1>
+                <p class="text-xs text-gray-400">A5 Landscape Edition • Click image to edit</p>
+            </div>
+        </div>
+        
+        <div class="flex items-center gap-4">
+            <button onclick="app.addPage()" class="tool-btn px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+                Add Page
+            </button>
+            <div class="h-6 w-px bg-gray-700"></div>
+            <button onclick="app.exportPDF()" class="btn-primary px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                Export PDF
+            </button>
+            <button onclick="app.exportImages()" class="tool-btn px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 border border-gray-600">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                JPEG
+            </button>
+            <button onclick="app.exportVideo()" class="tool-btn px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 border border-gray-600">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                MP4
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex overflow-hidden">
+        
+        <!-- Left Sidebar - Tools -->
+        <aside class="w-80 glass-panel border-r border-gray-800 flex flex-col overflow-y-auto">
+            <div class="p-6 space-y-8">
+                
+                <!-- Grid Selection -->
+                <div>
+                    <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4">Layout Grid</h3>
+                    <div class="grid grid-cols-3 gap-3">
+                        <button onclick="app.setGrid(1)" class="grid-selector tool-btn p-3 rounded-lg bg-gray-800/50 aspect-square flex flex-col items-center justify-center gap-2" data-grid="1">
+                            <div class="w-8 h-6 border-2 border-current rounded opacity-60"></div>
+                            <span class="text-xs">Single</span>
+                        </button>
+                        <button onclick="app.setGrid(2)" class="grid-selector tool-btn p-3 rounded-lg bg-gray-800/50 aspect-square flex flex-col items-center justify-center gap-2" data-grid="2">
+                            <div class="flex gap-1 w-8 h-6">
+                                <div class="flex-1 border-2 border-current rounded opacity-60"></div>
+                                <div class="flex-1 border-2 border-current rounded opacity-60"></div>
+                            </div>
+                            <span class="text-xs">Split</span>
+                        </button>
+                        <button onclick="app.setGrid(3)" class="grid-selector tool-btn p-3 rounded-lg bg-gray-800/50 aspect-square flex flex-col items-center justify-center gap-2" data-grid="3">
+                            <div class="grid grid-cols-2 gap-1 w-8 h-6">
+                                <div class="row-span-2 border-2 border-current rounded opacity-60"></div>
+                                <div class="border-2 border-current rounded opacity-60"></div>
+                                <div class="border-2 border-current rounded opacity-60"></div>
+                            </div>
+                            <span class="text-xs">Masonry</span>
+                        </button>
+                        <button onclick="app.setGrid(4)" class="grid-selector tool-btn p-3 rounded-lg bg-gray-800/50 aspect-square flex flex-col items-center justify-center gap-2" data-grid="4">
+                            <div class="grid grid-cols-2 gap-1 w-8 h-6">
+                                <div class="border-2 border-current rounded opacity-60"></div>
+                                <div class="border-2 border-current rounded opacity-60"></div>
+                                <div class="border-2 border-current rounded opacity-60"></div>
+                                <div class="border-2 border-current rounded opacity-60"></div>
+                            </div>
+                            <span class="text-xs">Quad</span>
+                        </button>
+                        <button onclick="app.setGrid(6)" class="grid-selector tool-btn p-3 rounded-lg bg-gray-800/50 aspect-square flex flex-col items-center justify-center gap-2" data-grid="6">
+                            <div class="grid grid-cols-3 gap-0.5 w-8 h-6">
+                                <div class="border border-current rounded opacity-60"></div>
+                                <div class="border border-current rounded opacity-60"></div>
+                                <div class="border border-current rounded opacity-60"></div>
+                                <div class="border border-current rounded opacity-60"></div>
+                                <div class="border border-current rounded opacity-60"></div>
+                                <div class="border border-current rounded opacity-60"></div>
+                            </div>
+                            <span class="text-xs">Gallery</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Effects -->
+                <div>
+                    <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4">Page Effects</h3>
+                    <div class="space-y-2">
+                        <button onclick="app.setEffect('none')" class="effect-btn tool-btn w-full p-3 rounded-lg flex items-center gap-3 text-left active" data-effect="none">
+                            <div class="w-8 h-8 rounded bg-gray-700 flex items-center justify-center">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>
+                            </div>
+                            <div>
+                                <div class="text-sm font-medium">Clean</div>
+                                <div class="text-xs text-gray-500">No effects</div>
+                            </div>
+                        </button>
+                        <button onclick="app.setEffect('curl')" class="effect-btn tool-btn w-full p-3 rounded-lg flex items-center gap-3 text-left" data-effect="curl">
+                            <div class="w-8 h-8 rounded bg-gray-700 flex items-center justify-center">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"></path></svg>
+                            </div>
+                            <div>
+                                <div class="text-sm font-medium">Page Curl</div>
+                                <div class="text-xs text-gray-500">3D corner lift</div>
+                            </div>
+                        </button>
+                        <button onclick="app.setEffect('gloss')" class="effect-btn tool-btn w-full p-3 rounded-lg flex items-center gap-3 text-left" data-effect="gloss">
+                            <div class="w-8 h-8 rounded bg-gray-700 flex items-center justify-center">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                            </div>
+                            <div>
+                                <div class="text-sm font-medium">Gloss</div>
+                                <div class="text-xs text-gray-500">Light reflection</div>
+                            </div>
+                        </button>
+                        <button onclick="app.setEffect('shadow')" class="effect-btn tool-btn w-full p-3 rounded-lg flex items-center gap-3 text-left" data-effect="shadow">
+                            <div class="w-8 h-8 rounded bg-gray-700 flex items-center justify-center">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4"></path></svg>
+                            </div>
+                            <div>
+                                <div class="text-sm font-medium">Float</div>
+                                <div class="text-xs text-gray-500">Shadow depth</div>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Color Scheme Picker -->
+                <div>
+                    <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4">Background Color</h3>
+                    
+                    <div class="color-scheme-container" id="colorSchemeContainer">
+                        <!-- Generated by JS -->
+                    </div>
+                    
+                    <div class="color-picker-wrapper" id="customColorWrapper">
+                        <div class="color-input-group">
+                            <input type="color" id="colorPicker" class="color-input" value="#ffffff" oninput="app.handleColorPicker(this.value)">
+                            <input type="text" id="hexInput" class="hex-input" value="#FFFFFF" maxlength="7" oninput="app.handleHexInput(this.value)">
+                        </div>
+                        <div class="flex gap-2 mt-2">
+                            <button onclick="app.applyCustomColor()" class="flex-1 py-2 bg-indigo-600 hover:bg-indigo-500 rounded text-xs font-medium transition">Apply</button>
+                            <button onclick="app.closeCustomColor()" class="px-3 py-2 bg-gray-700 hover:bg-gray-600 rounded text-xs transition">Cancel</button>
+                        </div>
+                    </div>
+                    
+                    <div class="mt-3 flex items-center justify-between text-xs text-gray-400">
+                        <span>Current:</span>
+                        <div class="flex items-center gap-2">
+                            <div id="currentColorPreview" class="w-6 h-6 rounded border border-gray-600 bg-white"></div>
+                            <span id="currentColorHex" class="font-mono">#FFFFFF</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Image Edit Help -->
+                <div class="bg-indigo-900/20 border border-indigo-500/30 rounded-lg p-4">
+                    <h3 class="text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-2">Image Controls</h3>
+                    <ul class="text-xs text-gray-400 space-y-1">
+                        <li>• Click image to enter edit mode</li>
+                        <li>• Drag to move position</li>
+                        <li>• Scroll to zoom in/out</li>
+                        <li>• Use controls for fine tuning</li>
+                        <li>• Press ESC or click outside to save</li>
+                    </ul>
+                </div>
+
+                <!-- Global Settings -->
+                <div>
+                    <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4">Settings</h3>
+                    <div class="space-y-4">
+                        <div>
+                            <label class="text-xs text-gray-500 mb-1 block">Flip Duration</label>
+                            <input type="range" min="0.3" max="1.5" step="0.1" value="0.8" class="w-full" oninput="app.setFlipSpeed(this.value)">
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm text-gray-400">Show Page Numbers</span>
+                            <button onclick="app.togglePageNumbers()" class="w-12 h-6 rounded-full bg-indigo-600 relative transition-colors" id="pageNumToggle">
+                                <div class="w-4 h-4 bg-white rounded-full absolute top-1 right-1 transition-transform"></div>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </aside>
+
+        <!-- Center - Book Preview -->
+        <section class="flex-1 bg-gradient-to-br from-gray-900 via-[#0f0f1a] to-gray-900 flex flex-col items-center justify-center p-8 relative overflow-hidden" id="mainPreview">
+            
+            <!-- Decorative background elements -->
+            <div class="absolute inset-0 overflow-hidden pointer-events-none">
+                <div class="absolute top-1/4 left-1/4 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl"></div>
+                <div class="absolute bottom-1/4 right-1/4 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl"></div>
+            </div>
+
+            <!-- Book Container -->
+            <div class="book-scene relative z-10">
+                <div class="book" id="book">
+                    <!-- Pages will be injected here -->
+                </div>
+            </div>
+
+            <!-- Navigation Controls -->
+            <div class="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-4 glass-panel px-6 py-3 rounded-full">
+                <button onclick="app.prevPage()" class="p-2 hover:bg-white/10 rounded-full transition">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
+                </button>
+                <span class="text-sm font-mono min-w-[80px] text-center" id="pageIndicator">1 / 4</span>
+                <button onclick="app.nextPage()" class="p-2 hover:bg-white/10 rounded-full transition">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                </button>
+            </div>
+
+            <!-- Hint -->
+            <div class="absolute top-8 left-1/2 -translate-x-1/2 text-gray-500 text-sm animate-pulse">
+                Click pages to flip • Click images to edit • Drag & drop to upload
+            </div>
+        </section>
+
+        <!-- Right Sidebar - Page Thumbnails -->
+        <aside class="w-64 glass-panel border-l border-gray-800 flex flex-col">
+            <div class="p-4 border-b border-gray-800">
+                <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider">Pages</h3>
+            </div>
+            <div class="flex-1 overflow-y-auto p-4 space-y-3" id="thumbnailStrip">
+                <!-- Thumbnails injected here -->
+            </div>
+            <div class="p-4 border-t border-gray-800 space-y-2">
+                <button onclick="app.duplicatePage()" class="w-full py-2 px-3 rounded-lg bg-gray-800 hover:bg-gray-700 text-sm transition flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                    Duplicate
+                </button>
+                <button onclick="app.deletePage()" class="w-full py-2 px-3 rounded-lg bg-red-900/20 hover:bg-red-900/40 text-red-400 text-sm transition flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                    Delete Page
+                </button>
+            </div>
+        </aside>
+
+    </main>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="text-center">
+            <div class="spinner mx-auto mb-4"></div>
+            <p class="text-gray-300 font-medium" id="loadingText">Generating export...</p>
+        </div>
+    </div>
+
+    <!-- Hidden canvas for video export -->
+    <canvas id="videoCanvas" class="hidden"></canvas>
+
+    <script>
+        class PhotobookApp {
+            constructor() {
+                this.pages = [];
+                this.currentPage = 0;
+                this.scale = 1;
+                this.flipSpeed = 0.8;
+                this.showPageNumbers = true;
+                this.currentEffect = 'none';
+                this.currentGrid = 4;
+                this.currentBg = '#ffffff';
+                
+                this.editingCell = null;
+                this.editingTransform = { x: 0, y: 0, scale: 1, rotate: 0 };
+                this.isDragging = false;
+                this.dragStart = { x: 0, y: 0 };
+                this.transformStart = { x: 0, y: 0 };
+                
+                this.colorSchemes = [
+                    { name: 'White', color: '#ffffff' },
+                    { name: 'Cream', color: '#fef3c7' },
+                    { name: 'Soft Gray', color: '#f8fafc' },
+                    { name: 'Warm Gray', color: '#f5f5f4' },
+                    { name: 'Pale Blue', color: '#dbeafe' },
+                    { name: 'Mint', color: '#d1fae5' },
+                    { name: 'Lavender', color: '#ede9fe' },
+                    { name: 'Blush', color: '#fce7f3' },
+                    { name: 'Charcoal', color: '#374151' },
+                    { name: 'Midnight', color: '#1e1e2e' },
+                    { name: 'Navy', color: '#1e3a8a' },
+                    { name: 'Custom', color: 'custom', isCustom: true }
+                ];
+                
+                this.init();
+            }
+
+            init() {
+                this.renderColorSchemes();
+                for (let i = 0; i < 4; i++) {
+                    this.addPage();
+                }
+                this.render();
+                this.setupDragAndDrop();
+                this.setupGlobalEvents();
+                this.updateColorDisplay();
+            }
+
+            renderColorSchemes() {
+                const container = document.getElementById('colorSchemeContainer');
+                container.innerHTML = '';
+                
+                this.colorSchemes.forEach((scheme, index) => {
+                    const btn = document.createElement('button');
+                    btn.className = `color-option ${scheme.color === this.currentBg ? 'active' : ''}`;
+                    btn.style.background = scheme.isCustom ? 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)' : scheme.color;
+                    btn.title = scheme.name;
+                    btn.onclick = () => this.selectColorScheme(scheme, index);
+                    
+                    if (scheme.isCustom) {
+                        btn.innerHTML = '+';
+                        btn.style.color = 'white';
+                        btn.style.fontSize = '20px';
+                        btn.style.fontWeight = 'bold';
+                    }
+                    
+                    container.appendChild(btn);
+                });
+            }
+
+            selectColorScheme(scheme, index) {
+                if (scheme.isCustom) {
+                    document.getElementById('customColorWrapper').classList.add('active');
+                    return;
+                }
+                
+                this.setBg(scheme.color);
+                this.updateColorSchemesUI();
+            }
+
+            handleColorPicker(value) {
+                document.getElementById('hexInput').value = value.toUpperCase();
+            }
+
+            handleHexInput(value) {
+                if (value.match(/^#[0-9A-F]{6}$/i)) {
+                    document.getElementById('colorPicker').value = value;
+                }
+            }
+
+            applyCustomColor() {
+                const color = document.getElementById('colorPicker').value;
+                this.setBg(color);
+                this.closeCustomColor();
+            }
+
+            closeCustomColor() {
+                document.getElementById('customColorWrapper').classList.remove('active');
+            }
+
+            updateColorSchemesUI() {
+                document.querySelectorAll('.color-option').forEach((btn, index) => {
+                    const scheme = this.colorSchemes[index];
+                    btn.classList.toggle('active', scheme.color === this.currentBg);
+                });
+                this.updateColorDisplay();
+            }
+
+            updateColorDisplay() {
+                document.getElementById('currentColorPreview').style.background = this.currentBg;
+                document.getElementById('currentColorHex').textContent = this.currentBg.toUpperCase();
+            }
+
+            addPage() {
+                const page = {
+                    id: Date.now() + Math.random(),
+                    grid: this.currentGrid,
+                    effect: this.currentEffect,
+                    background: this.currentBg,
+                    images: Array(this.currentGrid).fill(null).map(() => ({
+                        src: null,
+                        transform: { x: 0, y: 0, scale: 1, rotate: 0 }
+                    }))
+                };
+                this.pages.push(page);
+                this.render();
+                this.goToPage(this.pages.length - 1);
+            }
+
+            duplicatePage() {
+                if (this.pages.length === 0) return;
+                const current = this.pages[this.currentPage];
+                const newPage = {
+                    ...current,
+                    id: Date.now(),
+                    images: current.images.map(img => ({...img, transform: {...img.transform}}))
+                };
+                this.pages.splice(this.currentPage + 1, 0, newPage);
+                this.render();
+                this.goToPage(this.currentPage + 1);
+            }
+
+            deletePage() {
+                if (this.pages.length <= 1) {
+                    alert("You must keep at least one page");
+                    return;
+                }
+                this.pages.splice(this.currentPage, 1);
+                if (this.currentPage >= this.pages.length) {
+                    this.currentPage = this.pages.length - 1;
+                }
+                this.render();
+            }
+
+            setGrid(num) {
+                this.currentGrid = num;
+                if (this.pages[this.currentPage]) {
+                    this.pages[this.currentPage].grid = num;
+                    const newImages = Array(num).fill(null).map(() => ({
+                        src: null,
+                        transform: { x: 0, y: 0, scale: 1, rotate: 0 }
+                    }));
+                    const oldImages = this.pages[this.currentPage].images || [];
+                    for (let i = 0; i < Math.min(oldImages.length, num); i++) {
+                        if (oldImages[i] && oldImages[i].src) {
+                            newImages[i] = {...oldImages[i]};
+                        }
+                    }
+                    this.pages[this.currentPage].images = newImages;
+                    this.render();
+                }
+                
+                document.querySelectorAll('.grid-selector').forEach(btn => {
+                    btn.classList.toggle('active', parseInt(btn.dataset.grid) === num);
+                });
+            }
+
+            setEffect(effect) {
+                this.currentEffect = effect;
+                if (this.pages[this.currentPage]) {
+                    this.pages[this.currentPage].effect = effect;
+                    this.render();
+                }
+                
+                document.querySelectorAll('.effect-btn').forEach(btn => {
+                    btn.classList.toggle('active', btn.dataset.effect === effect);
+                });
+            }
+
+            setBg(color) {
+                this.currentBg = color;
+                if (this.pages[this.currentPage]) {
+                    this.pages[this.currentPage].background = color;
+                    this.render();
+                }
+                this.updateColorSchemesUI();
+            }
+
+            setFlipSpeed(val) {
+                this.flipSpeed = parseFloat(val);
+                document.querySelectorAll('.page').forEach(page => {
+                    page.style.transitionDuration = `${this.flipSpeed}s`;
+                });
+            }
+
+            togglePageNumbers() {
+                this.showPageNumbers = !this.showPageNumbers;
+                const toggle = document.getElementById('pageNumToggle');
+                const knob = toggle.querySelector('div');
+                if (this.showPageNumbers) {
+                    toggle.classList.add('bg-indigo-600');
+                    toggle.classList.remove('bg-gray-600');
+                    knob.style.transform = 'translateX(0)';
+                } else {
+                    toggle.classList.remove('bg-indigo-600');
+                    toggle.classList.add('bg-gray-600');
+                    knob.style.transform = 'translateX(-24px)';
+                }
+                this.render();
+            }
+
+            goToPage(index) {
+                if (index < 0 || index >= this.pages.length) return;
+                this.stopEditing();
+                
+                const book = document.getElementById('book');
+                this.currentPage = index;
+                
+                const pageElements = book.querySelectorAll('.page');
+                pageElements.forEach((el, i) => {
+                    el.style.zIndex = this.pages.length - Math.abs(i - this.currentPage);
+                    if (i < this.currentPage) {
+                        el.classList.add('flipped');
+                    } else {
+                        el.classList.remove('flipped');
+                    }
+                });
+                
+                this.updateUI();
+            }
+
+            nextPage() {
+                if (this.currentPage < this.pages.length - 1) {
+                    this.goToPage(this.currentPage + 1);
+                }
+            }
+
+            prevPage() {
+                if (this.currentPage > 0) {
+                    this.goToPage(this.currentPage - 1);
+                }
+            }
+
+            updateUI() {
+                document.getElementById('pageIndicator').textContent = 
+                    `${this.currentPage + 1} / ${this.pages.length}`;
+                
+                document.querySelectorAll('.thumbnail').forEach((thumb, i) => {
+                    thumb.classList.toggle('active', i === this.currentPage);
+                });
+            }
+
+            startEditing(pageIndex, slotIndex, cellElement) {
+                if (this.editingCell) {
+                    this.stopEditing();
+                }
+                
+                const page = this.pages[pageIndex];
+                const imageData = page.images[slotIndex];
+                
+                if (!imageData || !imageData.src) return;
+                
+                this.editingCell = { pageIndex, slotIndex, element: cellElement };
+                this.editingTransform = {...imageData.transform};
+                
+                cellElement.classList.add('editing');
+                const wrapper = cellElement.querySelector('.image-wrapper');
+                wrapper.classList.add('editing');
+                
+                this.updateImageTransform();
+                this.setupCellEvents(cellElement);
+            }
+
+            stopEditing() {
+                if (!this.editingCell) return;
+                
+                const { pageIndex, slotIndex, element } = this.editingCell;
+                
+                // Save transform
+                this.pages[pageIndex].images[slotIndex].transform = {...this.editingTransform};
+                
+                element.classList.remove('editing');
+                const wrapper = element.querySelector('.image-wrapper');
+                if (wrapper) wrapper.classList.remove('editing');
+                
+                if (element._cleanup) {
+                    element._cleanup();
+                }
+                
+                this.editingCell = null;
+                this.isDragging = false;
+            }
+
+            setupCellEvents(cell) {
+                const wrapper = cell.querySelector('.image-wrapper');
+                const transformLayer = wrapper.querySelector('.image-container');
+                
+                const startDrag = (e) => {
+                    if (e.target.closest('.edit-controls')) return;
+                    this.isDragging = true;
+                    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                    this.dragStart = { x: clientX, y: clientY };
+                    this.transformStart = {...this.editingTransform};
+                    wrapper.style.cursor = 'grabbing';
+                };
+                
+                const doDrag = (e) => {
+                    if (!this.isDragging) return;
+                    e.preventDefault();
+                    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                    
+                    const dx = clientX - this.dragStart.x;
+                    const dy = clientY - this.dragStart.y;
+                    
+                    this.editingTransform.x = this.transformStart.x + dx;
+                    this.editingTransform.y = this.transformStart.y + dy;
+                    this.updateImageTransform();
+                };
+                
+                const endDrag = () => {
+                    this.isDragging = false;
+                    wrapper.style.cursor = 'grab';
+                };
+                
+                const handleWheel = (e) => {
+                    if (!this.editingCell) return;
+                    e.preventDefault();
+                    const delta = e.deltaY > 0 ? 0.9 : 1.1;
+                    this.editingTransform.scale *= delta;
+                    this.editingTransform.scale = Math.max(0.1, Math.min(5, this.editingTransform.scale));
+                    this.updateImageTransform();
+                };
+                
+                wrapper.addEventListener('mousedown', startDrag);
+                wrapper.addEventListener('touchstart', startDrag, {passive: false});
+                
+                window.addEventListener('mousemove', doDrag);
+                window.addEventListener('touchmove', doDrag, {passive: false});
+                
+                window.addEventListener('mouseup', endDrag);
+                window.addEventListener('touchend', endDrag);
+                
+                wrapper.addEventListener('wheel', handleWheel, {passive: false});
+                
+                cell._cleanup = () => {
+                    wrapper.removeEventListener('mousedown', startDrag);
+                    wrapper.removeEventListener('touchstart', startDrag);
+                    window.removeEventListener('mousemove', doDrag);
+                    window.removeEventListener('touchmove', doDrag);
+                    window.removeEventListener('mouseup', endDrag);
+                    window.removeEventListener('touchend', endDrag);
+                    wrapper.removeEventListener('wheel', handleWheel);
+                };
+            }
+
+            updateImageTransform() {
+                if (!this.editingCell) return;
+                
+                const wrapper = this.editingCell.element.querySelector('.image-wrapper');
+                const transformLayer = wrapper.querySelector('.image-container');
+                
+                const { x, y, scale, rotate } = this.editingTransform;
+                const transformString = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) scale(${scale}) rotate(${rotate}deg)`;
+                transformLayer.style.transform = transformString;
+                
+                // Also update the data attribute for export
+                transformLayer.setAttribute('data-transform', transformString);
+                
+                const info = this.editingCell.element.querySelector('.transform-info');
+                if (info) {
+                    info.textContent = `X:${Math.round(x)} Y:${Math.round(y)} S:${scale.toFixed(2)} R:${rotate}°`;
+                }
+                
+                const slider = this.editingCell.element.querySelector('.zoom-slider');
+                if (slider) {
+                    slider.value = scale;
+                }
+            }
+
+            zoomIn() {
+                if (!this.editingCell) return;
+                this.editingTransform.scale *= 1.2;
+                this.editingTransform.scale = Math.min(5, this.editingTransform.scale);
+                this.updateImageTransform();
+            }
+
+            zoomOut() {
+                if (!this.editingCell) return;
+                this.editingTransform.scale *= 0.8;
+                this.editingTransform.scale = Math.max(0.1, this.editingTransform.scale);
+                this.updateImageTransform();
+            }
+
+            rotateLeft() {
+                if (!this.editingCell) return;
+                this.editingTransform.rotate -= 90;
+                this.updateImageTransform();
+            }
+
+            rotateRight() {
+                if (!this.editingCell) return;
+                this.editingTransform.rotate += 90;
+                this.updateImageTransform();
+            }
+
+            resetTransform() {
+                if (!this.editingCell) return;
+                this.editingTransform = { x: 0, y: 0, scale: 1, rotate: 0 };
+                this.updateImageTransform();
+            }
+
+            setZoom(value) {
+                if (!this.editingCell) return;
+                this.editingTransform.scale = parseFloat(value);
+                this.updateImageTransform();
+            }
+
+            setupGlobalEvents() {
+                document.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape') {
+                        this.stopEditing();
+                    }
+                    if (e.key === 'ArrowRight') this.nextPage();
+                    if (e.key === 'ArrowLeft') this.prevPage();
+                });
+                
+                document.addEventListener('click', (e) => {
+                    if (this.editingCell && !e.target.closest('.grid-item.editing')) {
+                        this.stopEditing();
+                    }
+                });
+            }
+
+            render() {
+                const book = document.getElementById('book');
+                const strip = document.getElementById('thumbnailStrip');
+                
+                book.innerHTML = '';
+                strip.innerHTML = '';
+                
+                this.pages.forEach((page, index) => {
+                    // Create page element
+                    const pageEl = document.createElement('div');
+                    pageEl.className = `page ${page.effect !== 'none' ? 'effect-' + page.effect : ''}`;
+                    pageEl.style.zIndex = this.pages.length - Math.abs(index - this.currentPage);
+                    pageEl.style.transitionDuration = `${this.flipSpeed}s`;
+                    if (index < this.currentPage) pageEl.classList.add('flipped');
+                    
+                    // Front side
+                    const front = document.createElement('div');
+                    front.className = 'page-front';
+                    front.style.background = page.background;
+                    
+                    // Grid container
+                    const grid = document.createElement('div');
+                    grid.className = `grid-container grid-${page.grid}`;
+                    
+                    for (let i = 0; i < page.grid; i++) {
+                        const item = document.createElement('div');
+                        item.className = 'grid-item';
+                        item.dataset.pageIndex = index;
+                        item.dataset.slotIndex = i;
+                        
+                        const imageData = page.images[i];
+                        
+                        if (imageData && imageData.src) {
+                            item.classList.add('has-image');
+                            
+                            const wrapper = document.createElement('div');
+                            wrapper.className = 'image-wrapper';
+                            
+                            // Image container with transform - CRITICAL FOR EXPORT
+                            const transformLayer = document.createElement('div');
+                            transformLayer.className = 'image-container';
+                            
+                            const img = document.createElement('img');
+                            img.src = imageData.src;
+                            img.draggable = false;
+                            img.style.display = 'block';
+                            img.style.maxWidth = 'none';
+                            
+                            // Apply saved transform as inline style
+                            const { x, y, scale, rotate } = imageData.transform;
+                            const transformString = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) scale(${scale}) rotate(${rotate}deg)`;
+                            transformLayer.style.transform = transformString;
+                            transformLayer.setAttribute('data-transform', transformString);
+                            
+                            transformLayer.appendChild(img);
+                            wrapper.appendChild(transformLayer);
+                            
+                            // Transform info
+                            const info = document.createElement('div');
+                            info.className = 'transform-info';
+                            info.textContent = `X:${Math.round(x)} Y:${Math.round(y)} S:${scale.toFixed(2)}`;
+                            item.appendChild(info);
+                            
+                            // Edit controls
+                            const controls = document.createElement('div');
+                            controls.className = 'edit-controls';
+                            controls.innerHTML = `
+                                <button class="control-btn" onclick="event.stopPropagation(); app.zoomOut()" title="Zoom Out">−</button>
+                                <input type="range" class="zoom-slider" min="0.1" max="5" step="0.1" value="${scale}" 
+                                    oninput="event.stopPropagation(); app.setZoom(this.value)" onclick="event.stopPropagation()">
+                                <button class="control-btn" onclick="event.stopPropagation(); app.zoomIn()" title="Zoom In">+</button>
+                                <div class="control-divider"></div>
+                                <button class="control-btn" onclick="event.stopPropagation(); app.rotateLeft()" title="Rotate Left">↺</button>
+                                <button class="control-btn" onclick="event.stopPropagation(); app.rotateRight()" title="Rotate Right">↻</button>
+                                <div class="control-divider"></div>
+                                <button class="control-btn" onclick="event.stopPropagation(); app.resetTransform()" title="Reset">⌂</button>
+                                <button class="control-btn" onclick="event.stopPropagation(); app.deleteImage(${index}, ${i})" title="Remove Image">🗑</button>
+                            `;
+                            
+                            // Instructions
+                            const instructions = document.createElement('div');
+                            instructions.className = 'instructions';
+                            instructions.innerHTML = `
+                                <div class="text-indigo-400 font-semibold mb-2">Editing Mode</div>
+                                <div class="text-gray-300 text-sm mb-3">Drag to move • Scroll to zoom</div>
+                                <div class="text-gray-500 text-xs">
+                                    Press <span class="instruction-key">ESC</span> or click outside to save
+                                </div>
+                            `;
+                            
+                            item.appendChild(wrapper);
+                            item.appendChild(controls);
+                            item.appendChild(instructions);
+                            
+                            item.addEventListener('click', (e) => {
+                                if (e.target.closest('.edit-controls')) return;
+                                if (!item.classList.contains('editing')) {
+                                    this.startEditing(index, i, item);
+                                }
+                            });
+                        } else {
+                            const placeholder = document.createElement('div');
+                            placeholder.className = 'upload-placeholder';
+                            placeholder.innerHTML = `
+                                <svg class="w-8 h-8 mb-2 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+                                </svg>
+                                <span>Click or Drop</span>
+                            `;
+                            item.appendChild(placeholder);
+                            
+                            item.addEventListener('click', () => {
+                                this.triggerUpload(index, i);
+                            });
+                        }
+                        
+                        grid.appendChild(item);
+                    }
+                    
+                    front.appendChild(grid);
+                    
+                    if (this.showPageNumbers) {
+                        const num = document.createElement('div');
+                        num.className = 'absolute bottom-4 right-6 text-gray-400 text-sm font-mono';
+                        num.textContent = index + 1;
+                        front.appendChild(num);
+                    }
+                    
+                    const back = document.createElement('div');
+                    back.className = 'page-back';
+                    back.style.background = page.background;
+                    back.innerHTML = `
+                        <div class="h-full flex items-center justify-center text-gray-300">
+                            <div class="text-center">
+                                <div class="text-4xl font-display font-bold mb-2 opacity-20">FLUX</div>
+                                <div class="text-sm opacity-40">Page ${index + 1} Back</div>
+                            </div>
+                        </div>
+                    `;
+                    
+                    pageEl.appendChild(front);
+                    pageEl.appendChild(back);
+                    
+                    pageEl.addEventListener('click', (e) => {
+                        if (e.target.closest('.grid-item')) return;
+                        if (index === this.currentPage) {
+                            this.nextPage();
+                        } else if (index === this.currentPage - 1) {
+                            this.prevPage();
+                        }
+                    });
+                    
+                    book.appendChild(pageEl);
+                    
+                    // Create thumbnail
+                    const thumb = document.createElement('div');
+                    thumb.className = `thumbnail ${index === this.currentPage ? 'active' : ''}`;
+                    thumb.onclick = () => this.goToPage(index);
+                    
+                    const mini = document.createElement('div');
+                    mini.className = 'w-full h-full p-1';
+                    const miniGrid = document.createElement('div');
+                    miniGrid.className = `grid grid-cols-${Math.min(page.grid, 3)} gap-0.5 h-full`;
+                    
+                    for (let i = 0; i < Math.min(page.grid, 6); i++) {
+                        const cell = document.createElement('div');
+                        cell.className = 'bg-gray-700 rounded-sm overflow-hidden relative';
+                        if (page.images[i] && page.images[i].src) {
+                            const thumbImg = document.createElement('img');
+                            thumbImg.src = page.images[i].src;
+                            thumbImg.className = 'absolute inset-0 w-full h-full object-cover';
+                            const { scale, rotate } = page.images[i].transform;
+                            thumbImg.style.transform = `scale(${scale}) rotate(${rotate}deg)`;
+                            cell.appendChild(thumbImg);
+                        }
+                        miniGrid.appendChild(cell);
+                    }
+                    
+                    mini.appendChild(miniGrid);
+                    thumb.appendChild(mini);
+                    
+                    const num = document.createElement('span');
+                    num.className = 'thumbnail-number';
+                    num.textContent = index + 1;
+                    thumb.appendChild(num);
+                    
+                    strip.appendChild(thumb);
+                });
+                
+                this.updateUI();
+            }
+
+            deleteImage(pageIndex, slotIndex) {
+                if (confirm('Remove this image?')) {
+                    this.pages[pageIndex].images[slotIndex] = {
+                        src: null,
+                        transform: { x: 0, y: 0, scale: 1, rotate: 0 }
+                    };
+                    this.stopEditing();
+                    this.render();
+                }
+            }
+
+            triggerUpload(pageIndex, slotIndex) {
+                const input = document.createElement('input');
+                input.type = 'file';
+                input.accept = 'image/*';
+                input.onchange = (e) => {
+                    const file = e.target.files[0];
+                    if (file) {
+                        const reader = new FileReader();
+                        reader.onload = (event) => {
+                            if (!this.pages[pageIndex].images[slotIndex]) {
+                                this.pages[pageIndex].images[slotIndex] = {
+                                    src: null,
+                                    transform: { x: 0, y: 0, scale: 1, rotate: 0 }
+                                };
+                            }
+                            this.pages[pageIndex].images[slotIndex].src = event.target.result;
+                            this.pages[pageIndex].images[slotIndex].transform = { x: 0, y: 0, scale: 1, rotate: 0 };
+                            this.render();
+                        };
+                        reader.readAsDataURL(file);
+                    }
+                };
+                input.click();
+            }
+
+            setupDragAndDrop() {
+                ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                    document.body.addEventListener(eventName, preventDefaults, false);
+                });
+                
+                function preventDefaults(e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                }
+                
+                document.body.addEventListener('dragover', (e) => {
+                    if (e.target.classList.contains('grid-item') && !e.target.classList.contains('has-image')) {
+                        e.target.style.borderColor = '#6366f1';
+                        e.target.style.transform = 'scale(1.05)';
+                    }
+                });
+                
+                document.body.addEventListener('dragleave', (e) => {
+                    if (e.target.classList.contains('grid-item')) {
+                        e.target.style.borderColor = '';
+                        e.target.style.transform = '';
+                    }
+                });
+                
+                document.body.addEventListener('drop', (e) => {
+                    const dt = e.dataTransfer;
+                    const files = dt.files;
+                    
+                    if (e.target.classList.contains('grid-item')) {
+                        e.target.style.borderColor = '';
+                        e.target.style.transform = '';
+                        
+                        const pageIndex = parseInt(e.target.dataset.pageIndex);
+                        const slotIndex = parseInt(e.target.dataset.slotIndex);
+                        
+                        if (files.length > 0) {
+                            const file = files[0];
+                            if (file.type.startsWith('image/')) {
+                                const reader = new FileReader();
+                                reader.onload = (event) => {
+                                    if (!this.pages[pageIndex].images[slotIndex]) {
+                                        this.pages[pageIndex].images[slotIndex] = {
+                                            src: null,
+                                            transform: { x: 0, y: 0, scale: 1, rotate: 0 }
+                                        };
+                                    }
+                                    this.pages[pageIndex].images[slotIndex].src = event.target.result;
+                                    this.pages[pageIndex].images[slotIndex].transform = { x: 0, y: 0, scale: 1, rotate: 0 };
+                                    this.render();
+                                };
+                                reader.readAsDataURL(file);
+                            }
+                        }
+                    }
+                });
+            }
+
+            // CRITICAL FIX: Prepare book for export by ensuring all transforms are captured
+            prepareForExport() {
+                this.stopEditing();
+                
+                // Add exporting class to disable animations
+                document.body.classList.add('exporting');
+                
+                // Ensure all pages are unflipped for capture
+                const book = document.getElementById('book');
+                const pages = book.querySelectorAll('.page');
+                
+                // Store current state
+                this._preExportState = {
+                    currentPage: this.currentPage,
+                    flippedPages: []
+                };
+                
+                pages.forEach((page, idx) => {
+                    if (page.classList.contains('flipped')) {
+                        this._preExportState.flippedPages.push(idx);
+                        page.classList.remove('flipped');
+                    }
+                });
+                
+                // Force reflow
+                book.offsetHeight;
+                
+                return book;
+            }
+
+            restoreAfterExport() {
+                const book = document.getElementById('book');
+                const pages = book.querySelectorAll('.page');
+                
+                // Restore flipped state
+                this._preExportState.flippedPages.forEach(idx => {
+                    if (pages[idx]) pages[idx].classList.add('flipped');
+                });
+                
+                // Restore current page view
+                this.goToPage(this._preExportState.currentPage);
+                
+                document.body.classList.remove('exporting');
+            }
+
+            async exportPDF() {
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF({
+                    orientation: 'landscape',
+                    unit: 'mm',
+                    format: 'a5'
+                });
+                
+                this.showLoading('Generating PDF...');
+                
+                try {
+                    for (let i = 0; i < this.pages.length; i++) {
+                        // Prepare book for this page capture
+                        this.stopEditing();
+                        
+                        // Go to page without animation
+                        const book = document.getElementById('book');
+                        const pages = book.querySelectorAll('.page');
+                        
+                        // Reset all pages
+                        pages.forEach((page, idx) => {
+                            page.classList.remove('flipped');
+                            page.style.transform = 'none';
+                            page.style.transition = 'none';
+                        });
+                        
+                        // Show current page
+                        for (let j = 0; j <= i; j++) {
+                            if (j < i) pages[j].classList.add('flipped');
+                        }
+                        
+                        await new Promise(r => setTimeout(r, 500));
+                        
+                        // Use higher scale and better settings
+                        const canvas = await html2canvas(book, {
+                            scale: 3, // Higher scale for better quality
+                            useCORS: true,
+                            allowTaint: true,
+                            backgroundColor: null,
+                            logging: true,
+                            imageTimeout: 0,
+                            onclone: (clonedDoc) => {
+                                // Ensure transforms are preserved in clone
+                                const containers = clonedDoc.querySelectorAll('.image-container');
+                                containers.forEach(container => {
+                                    const transform = container.getAttribute('data-transform');
+                                    if (transform) {
+                                        container.style.transform = transform;
+                                    }
+                                });
+                            }
+                        });
+                        
+                        const imgData = canvas.toDataURL('image/jpeg', 0.95);
+                        
+                        if (i > 0) pdf.addPage();
+                        pdf.addImage(imgData, 'JPEG', 0, 0, 210, 148);
+                    }
+                    
+                    pdf.save('photobook.pdf');
+                } catch (err) {
+                    console.error('PDF Export Error:', err);
+                    alert('Error generating PDF: ' + err.message);
+                } finally {
+                    this.restoreAfterExport();
+                    this.hideLoading();
+                }
+            }
+
+            async exportImages() {
+                this.showLoading('Exporting images...');
+                
+                try {
+                    for (let i = 0; i < this.pages.length; i++) {
+                        this.stopEditing();
+                        
+                        const book = document.getElementById('book');
+                        const pages = book.querySelectorAll('.page');
+                        
+                        // Reset all pages
+                        pages.forEach((page, idx) => {
+                            page.classList.remove('flipped');
+                            page.style.transform = 'none';
+                            page.style.transition = 'none';
+                        });
+                        
+                        // Show current page state
+                        for (let j = 0; j <= i; j++) {
+                            if (j < i) pages[j].classList.add('flipped');
+                        }
+                        
+                        await new Promise(r => setTimeout(r, 500));
+                        
+                        const canvas = await html2canvas(book, {
+                            scale: 3,
+                            useCORS: true,
+                            allowTaint: true,
+                            backgroundColor: null,
+                            logging: true,
+                            imageTimeout: 0,
+                            onclone: (clonedDoc) => {
+                                const containers = clonedDoc.querySelectorAll('.image-container');
+                                containers.forEach(container => {
+                                    const transform = container.getAttribute('data-transform');
+                                    if (transform) {
+                                        container.style.transform = transform;
+                                    }
+                                });
+                            }
+                        });
+                        
+                        const link = document.createElement('a');
+                        link.download = `page-${i + 1}.jpg`;
+                        link.href = canvas.toDataURL('image/jpeg', 0.95);
+                        link.click();
+                        
+                        await new Promise(r => setTimeout(r, 1200));
+                    }
+                } catch (err) {
+                    console.error('Image Export Error:', err);
+                    alert('Error exporting images: ' + err.message);
+                } finally {
+                    this.restoreAfterExport();
+                    this.hideLoading();
+                }
+            }
+
+            async exportVideo() {
+                this.showLoading('Preparing video capture...');
+                this.stopEditing();
+                
+                const canvas = document.getElementById('videoCanvas');
+                const ctx = canvas.getContext('2d');
+                canvas.width = 1920;
+                canvas.height = 1080;
+                
+                const stream = canvas.captureStream(30);
+                const mediaRecorder = new MediaRecorder(stream, {
+                    mimeType: 'video/webm;codecs=vp9',
+                    videoBitsPerSecond: 5000000
+                });
+                
+                const chunks = [];
+                mediaRecorder.ondataavailable = (e) => {
+                    if (e.data.size > 0) chunks.push(e.data);
+                };
+                
+                mediaRecorder.onstop = () => {
+                    const blob = new Blob(chunks, { type: 'video/webm' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'photobook.mp4';
+                    a.click();
+                    this.hideLoading();
+                };
+                
+                mediaRecorder.start();
+                
+                for (let i = 0; i < this.pages.length; i++) {
+                    const book = document.getElementById('book');
+                    const pages = book.querySelectorAll('.page');
+                    
+                    pages.forEach((page, idx) => {
+                        page.classList.remove('flipped');
+                        page.style.transform = 'none';
+                        page.style.transition = 'none';
+                    });
+                    
+                    for (let j = 0; j <= i; j++) {
+                        if (j < i) pages[j].classList.add('flipped');
+                    }
+                    
+                    await new Promise(r => setTimeout(r, 300));
+                    
+                    const pageCanvas = await html2canvas(book, {
+                        scale: 1.5,
+                        useCORS: true,
+                        allowTaint: true,
+                        backgroundColor: '#0a0a0f',
+                        logging: false,
+                        onclone: (clonedDoc) => {
+                            const containers = clonedDoc.querySelectorAll('.image-container');
+                            containers.forEach(container => {
+                                const transform = container.getAttribute('data-transform');
+                                if (transform) {
+                                    container.style.transform = transform;
+                                }
+                            });
+                        }
+                    });
+                    
+                    ctx.fillStyle = '#0a0a0f';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    
+                    const aspect = 210 / 148;
+                    const drawWidth = Math.min(canvas.width * 0.8, canvas.height * 0.8 * aspect);
+                    const drawHeight = drawWidth / aspect;
+                    const x = (canvas.width - drawWidth) / 2;
+                    const y = (canvas.height - drawHeight) / 2;
+                    
+                    ctx.drawImage(pageCanvas, x, y, drawWidth, drawHeight);
+                    
+                    await new Promise(r => setTimeout(r, 1500));
+                    
+                    if (i < this.pages.length - 1) {
+                        const frames = 30;
+                        for (let f = 0; f < frames; f++) {
+                            const progress = f / frames;
+                            const scaleX = 1 - progress;
+                            
+                            ctx.fillStyle = '#0a0a0f';
+                            ctx.fillRect(0, 0, canvas.width, canvas.height);
+                            
+                            ctx.save();
+                            ctx.translate(canvas.width / 2, canvas.height / 2);
+                            ctx.scale(scaleX, 1);
+                            ctx.translate(-canvas.width / 2, -canvas.height / 2);
+                            ctx.drawImage(pageCanvas, x, y, drawWidth, drawHeight);
+                            ctx.restore();
+                            
+                            await new Promise(r => requestAnimationFrame(r));
+                        }
+                    }
+                }
+                
+                await new Promise(r => setTimeout(r, 500));
+                mediaRecorder.stop();
+                this.restoreAfterExport();
+            }
+
+            showLoading(text) {
+                document.getElementById('loadingText').textContent = text;
+                document.getElementById('loadingOverlay').classList.add('active');
+            }
+
+            hideLoading() {
+                document.getElementById('loadingOverlay').classList.remove('active');
+            }
+        }
+
+        const app = new PhotobookApp();
+    </script>
+</body>
+</html>
